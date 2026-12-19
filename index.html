@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kintsugi</title>
+  <meta name="description" content="Break a blue-and-white porcelain vase, stop time, and turn it back. Every crack heals in gold.">
+  <meta name="theme-color" content="#dfe4ea">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {"imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <canvas id="stage" aria-label="A blue-and-white porcelain vase painted with cranes. Tap it until it breaks; press and hold to turn time back."></canvas>
+  <p id="hint" class="hint" aria-live="polite"></p>
+  <p class="failed-note">This needs a browser with WebGL and WebAssembly, like a recent Chrome, Firefox or Safari.</p>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

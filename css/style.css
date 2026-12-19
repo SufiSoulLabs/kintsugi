@@ -1,0 +1,49 @@
+:root {
+  --ink: #1c2a4d;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  overflow: hidden;
+  color: var(--ink);
+  font-family: Mukta, system-ui, sans-serif;
+  /* morning mist: the vase stands in cool, soft light */
+  background:
+    radial-gradient(70vmax 55vmax at 50% 42%, #eef1f5 0%, #d6dce4 45%, #aab5c3 100%);
+}
+#stage {
+  position: fixed; inset: 0;
+  width: 100vw; height: 100vh; height: 100dvh;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 1.6s var(--ease);
+}
+.ready #stage { opacity: 1; }
+#stage:active { cursor: grabbing; }
+
+.hint {
+  position: fixed; left: 50%; bottom: max(30px, env(safe-area-inset-bottom));
+  transform: translate(-50%, 8px);
+  font-size: 1rem; letter-spacing: .02em;
+  color: rgba(28, 42, 77, .72);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.hint.show { animation: hint 1.2s var(--ease) .2s forwards; }
+@keyframes hint { to { opacity: 1; transform: translate(-50%, 0); } }
+
+.failed-note { display: none; }
+.failed .failed-note {
+  display: block; position: fixed; inset: 0; display: grid; place-content: center;
+  padding: 2rem; text-align: center; font-size: 1.1rem;
+}
+
+@media (max-width: 520px) { .hint { font-size: .92rem; } }
+@media (prefers-reduced-motion: reduce) {
+  #stage { transition: none; }
+  .hint.show { animation: none; opacity: 1; transform: translate(-50%, 0); }
+}
