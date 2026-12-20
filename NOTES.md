@@ -7,7 +7,7 @@ Rebuild the Rust fracture engine: `cd rust && ~/.cargo/bin/cargo build --release
 - Stage 1: blue-and-white vase (js/profile.js shape, js/paint.js painting). Each tap cracks it along the real fracture lines; the 4th tap shatters it (Rust/WASM Voronoi fracture, rust/src/lib.rs, js/fracture.js). Time slows to about 1/50; drag to orbit; hold (or Space) to rewind; cracks heal in glowing gold that cools.
 - Stage 2: the 13 painted swallows peel off their shards and become 3D flocking birds (js/birds.js) that circle forever, outside slowed time. They leave faint ghosts on the glaze.
 
-- Stage 3: second break bursts the gold out of the seams: a spray flies past the viewer and lands as gold speckles across the edges of the screen, which lift off again on rewind (js/splatter.js); heal seals every seam, old and new, in black that looks into a procedural universe (js/cosmos.js, injected into the glaze shader in main.js).
+- Stage 3: second break bursts the gold out of the seams: a spray flies past the viewer and settles as a fine gold mist across the edges of the screen, which lift off again on rewind (js/splatter.js); heal seals every seam, old and new, in black that looks into a procedural universe (js/cosmos.js, injected into the glaze shader in main.js).
 
 ## Next (the story the user approved)
 3. (done) Second break: the gold seams melt into a glowing gold river winding through the frozen shards. On heal the seams are black, with stars and nebulae showing through them.

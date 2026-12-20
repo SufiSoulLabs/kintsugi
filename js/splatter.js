@@ -11,11 +11,11 @@ export class Splatter {
     this.camera = camera;
 
     // the spray in the room: gold leaving the broken edges at speed
-    this.N = 1800;
+    this.N = 3000;
     const g = new THREE.BufferGeometry();
     this.pos = new Float32Array(this.N * 3);
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    this.spray = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe0a640, size: 0.022, sizeAttenuation: true, transparent: true, opacity: 0.95, depthWrite: false }));
+    this.spray = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe0a640, size: 0.009, sizeAttenuation: true, transparent: true, opacity: 0.7, depthWrite: false }));
     this.spray.visible = false;
     this.spray.frustumCulled = false;
     scene.add(this.spray);
@@ -42,31 +42,26 @@ export class Splatter {
     if (this.specks.length) this.makeSpecks();
   }
 
+  // a fine mist of gold: thousands of tiny, soft specks, gathered toward the
+  // edges and corners of the screen and fading out toward the middle
   makeSpecks() {
     const r = Math.random, W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
     const R = Math.hypot(cx, cy);
+    const scale = Math.max(0.8, Math.min(W, H) / 800);
     const s = [];
-    const scale = Math.min(W, H) / 700;
-    // most specks land near the edges and corners, thinning toward the middle
-    while (s.length < 1500) {
+    const target = Math.round(16000 * Math.min(1.6, (W * H) / (900 * 700)));
+    while (s.length < target) {
       const x = r() * W, y = r() * H;
       const d = Math.hypot(x - cx, y - cy) / R;
       const edge = Math.max(Math.abs(x - cx) / cx, Math.abs(y - cy) / cy);
-      const want = Math.pow(Math.max(0, (edge - 0.55) / 0.45), 1.6) * 0.95 + Math.pow(d, 6) * 0.3;
+      const want = Math.pow(Math.max(0, (edge - 0.4) / 0.6), 1.7) + Math.pow(d, 4) * 0.3;
       if (r() > want) continue;
-      const big = r() < 0.06;
-      const rad = (big ? 3 + r() * 6 : 0.5 + Math.pow(r(), 3) * 2.6) * scale;
-      const ang = Math.atan2(y - cy, x - cx) + gauss(r) * 0.25;
-      s.push({ x, y, rad, ang, tail: big || r() < 0.3 ? rad * (2 + r() * 5) : 0, delay: Math.pow(d, 1.5) * 0.55 + r() * 0.08, tone: r() });
-    }
-    // a few satellite droplets thrown off the bigger splashes
-    for (const b of s.filter(q => q.rad > 3 * scale)) {
-      const n = 3 + Math.floor(r() * 6);
-      for (let i = 0; i < n; i++) {
-        const t = b.rad * (2.5 + r() * 7);
-        const a = b.ang + gauss(r) * 0.35;
-        s.push({ x: b.x + Math.cos(a) * t, y: b.y + Math.sin(a) * t, rad: (0.4 + r() * 1.2) * scale, ang: a, tail: 0, delay: b.delay + 0.03, tone: r() });
-      }
+      s.push({
+        x, y, rad: (0.45 + Math.pow(r(), 3) * 1.3) * scale,
+        alpha: (0.5 + r() * 0.5) * Math.min(1, want * 1.4 + 0.3),
+        glint: r() < 0.04,
+        delay: Math.pow(d, 1.5) * 0.55 + r() * 0.12, tone: r()
+      });
     }
     this.specks = s;
   }
@@ -118,30 +113,25 @@ export class Splatter {
     g.clearRect(0, 0, this.cv.width, this.cv.height);
     if (k <= 0) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a faint gold haze where the mist is thickest
+    const W = innerWidth, H = innerHeight;
+    const hz = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+    hz.addColorStop(0, 'rgba(232, 184, 90, 0)'); hz.addColorStop(1, `rgba(232, 184, 90, ${0.22 * Math.min(1, k * 1.5)})`);
+    g.fillStyle = hz; g.fillRect(0, 0, W, H);
     for (const s of this.specks) {
-      const a = (k * 0.75 - s.delay) / 0.12;
+      const a = (k * 0.75 - s.delay) / 0.15;
       if (a <= 0) continue;
       const e = Math.min(1, a);
-      const rad = s.rad * (0.4 + 0.6 * e);
-      // the splash: a flattened drop with a tail thrown outward from the centre
-      g.save();
-      g.translate(s.x, s.y); g.rotate(s.ang);
-      const dark = `rgba(${150 + s.tone * 40 | 0}, ${96 + s.tone * 30 | 0}, 26, .95)`;
-      const lite = `rgba(255, ${214 + s.tone * 30 | 0}, ${120 + s.tone * 60 | 0}, .95)`;
-      if (s.tail) {
-        g.beginPath();
-        g.moveTo(-rad * 0.6, -rad * 0.7);
-        g.quadraticCurveTo(s.tail * e * 0.6, -rad * 0.25, s.tail * e, 0);
-        g.quadraticCurveTo(s.tail * e * 0.6, rad * 0.25, -rad * 0.6, rad * 0.7);
-        g.closePath();
-        g.fillStyle = dark; g.fill();
+      g.globalAlpha = s.alpha * e;
+      g.fillStyle = s.tone < 0.5 ? '#d9a948' : (s.tone < 0.85 ? '#ecc56c' : '#fff0c4');
+      g.beginPath(); g.arc(s.x, s.y, s.rad, 0, Math.PI * 2); g.fill();
+      if (s.glint) {
+        // the odd speck catches the light
+        g.globalAlpha = 0.18 * e;
+        g.beginPath(); g.arc(s.x, s.y, s.rad * 3.2, 0, Math.PI * 2); g.fill();
       }
-      const grd = g.createRadialGradient(-rad * 0.3, -rad * 0.35, rad * 0.1, 0, 0, rad);
-      grd.addColorStop(0, lite); grd.addColorStop(0.55, `rgba(222, 164, 60, .95)`); grd.addColorStop(1, dark);
-      g.beginPath(); g.ellipse(0, 0, rad * 1.15, rad, 0, 0, Math.PI * 2);
-      g.fillStyle = grd; g.fill();
-      g.restore();
     }
+    g.globalAlpha = 1;
   }
 
   // the gold has gone back into the vase
