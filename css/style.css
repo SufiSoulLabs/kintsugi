@@ -54,3 +54,8 @@ body {
   pointer-events: none;
   
 }
+
+/* the third break: the room is gone */
+body { transition: background-color 2s; }
+.space body { background: #02020a; }
+.space .hint { color: rgba(220, 228, 255, .7); }

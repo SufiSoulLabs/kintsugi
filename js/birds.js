@@ -21,6 +21,11 @@ const wingL = shapeFrom(wingPts.map(([x, z]) => [-x, z]).reverse());
 const ink = new THREE.MeshStandardMaterial({ color: 0x1e3a8c, roughness: 0.55, metalness: 0, emissive: 0x0b1a4a, emissiveIntensity: 0.6, side: THREE.DoubleSide, transparent: true });
 const inkWing = ink.clone(); inkWing.color.set(0x2a4ca6);
 
+// in space the ink glows a little, so the flock still reads against the dark
+export function setGlow(k) {
+  for (const m of [ink, inkWing]) { m.emissive.setRGB(0.04 + 0.06 * k, 0.1 + 0.16 * k, 0.29 + 0.4 * k); m.emissiveIntensity = 0.6 + 0.5 * k; }
+}
+
 function makeBird() {
   const root = new THREE.Group();
   const body = new THREE.Mesh(bodyGeo, ink);

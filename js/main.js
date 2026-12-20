@@ -4,7 +4,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeProfile } from './profile.js';
 import { paintVase, TEX_W, TEX_H } from './paint.js';
 import { loadFracture, breakVase } from './fracture.js';
-import { Flock, basisQuat } from './birds.js';
+import { Flock, basisQuat, setGlow } from './birds.js';
+import { Universe } from './universe.js';
 import { Splatter } from './splatter.js';
 import { COSMOS_GLSL } from './cosmos.js';
 
@@ -61,6 +62,7 @@ const profile = makeProfile();
 const painting = paintVase(profile);
 const flock = new Flock(scene, painting.birds.length);
 const splatter = new Splatter(scene, camera);
+const universe = new Universe(scene);
 const sealed = [];   // every crack line that has ever been mended
 
 // what the glaze looks like now: the painting, plus every repair laid over it
@@ -131,12 +133,14 @@ let shards = [];   // { mesh, p0, vel, axis, spin }
 const G = -0.9;
 
 function setShards(list) {
-  for (const s of shards) { group.remove(s.mesh); s.mesh.geometry.dispose(); }
+  for (const s of shards) { group.remove(s.mesh); s.mesh.geometry.dispose(); scene.remove(s.star); s.star.material.dispose(); }
   shards = list.map(sh => {
     const mesh = new THREE.Mesh(sh.geometry, materials);
     mesh.position.copy(sh.centre);
     group.add(mesh);
-    return { mesh, p0: sh.centre.clone(), radius: sh.radius, vel: new THREE.Vector3(), axis: new THREE.Vector3(0, 1, 0), spin: 0, edges: sh.edges, outer: sh.outer };
+    const star = universe.makeStar();
+    scene.add(star);
+    return { mesh, star, p0: sh.centre.clone(), radius: sh.radius, vel: new THREE.Vector3(), axis: new THREE.Vector3(0, 1, 0), spin: 0, edges: sh.edges, outer: sh.outer };
   });
 }
 
@@ -154,17 +158,49 @@ function launch(tapPoint) {
     s.vel.normalize().multiplyScalar(push * (0.7 + rnd() * 0.6) * (1.0 + 0.04 / Math.max(s.radius, 0.04)) * 3.6);
     s.axis.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
     s.spin = (1.5 + rnd() * 5) * (0.12 / Math.max(s.radius, 0.06));
+    // the third time, the pieces are thrown away: out into space, to where each will shine
+    s.dir = s.vel.clone().normalize();
+    // never straight at the viewer: a piece that would pass close by is turned aside
+    const toCam = camera.position.clone().sub(c).normalize();
+    const along = s.dir.dot(toCam);
+    if (along > 0.1) s.dir.addScaledVector(toCam, -along * 1.5).normalize();
+    s.R = 9 + Math.pow(rnd(), 0.7) * 34;
+    s.spd = s.vel.length() * 2.2 + 2;
   }
 }
 
 const q = new THREE.Quaternion();
+let cosmic = false;   // the third break: shards become stars
 function pose(t) {
+  if (cosmic) return poseCosmic(t);
   for (const s of shards) {
     s.mesh.position.set(s.p0.x + s.vel.x * t, s.p0.y + s.vel.y * t + 0.5 * G * t * t, s.p0.z + s.vel.z * t);
     q.setFromAxisAngle(s.axis, s.spin * t);
     s.mesh.quaternion.copy(q);
   }
   shadow.material.opacity = Math.max(0, 1 - t * 2.2);
+}
+
+function poseCosmic(t) {
+  const now = performance.now() / 1000;
+  for (const s of shards) {
+    const d = s.R * (1 - Math.exp(-t * s.spd / s.R));
+    s.mesh.position.copy(s.p0).addScaledVector(s.dir, d);
+    q.setFromAxisAngle(s.axis, s.spin * Math.min(t, 6));
+    s.mesh.quaternion.copy(q);
+    // far enough out, the piece of porcelain is gone, and in its place a star
+    const k = THREE.MathUtils.smoothstep(Math.hypot(s.mesh.position.x, s.mesh.position.y - 1.1, s.mesh.position.z), 3.2, 8.5);
+    s.mesh.scale.setScalar(Math.max(1e-3, 1 - k));
+    s.mesh.visible = k < 0.999;
+    s.star.visible = k > 0.001;
+    s.star.position.copy(s.mesh.position);
+    s.star.material.opacity = k * (0.82 + 0.18 * Math.sin(now * 2.3 + s.R));
+    s.star.scale.setScalar(s.star.userData.size * 0.35 * (0.4 + 0.6 * k) * (1 + s.R / 25));
+  }
+  shadow.material.opacity = Math.max(0, 1 - t * 2.2);
+  const u = THREE.MathUtils.smoothstep(t, 0.15, 2.4);
+  universe.set(u, now);
+  setGlow(u);
 }
 
 // ---------- gold ----------
@@ -285,7 +321,8 @@ function strike(point) {
   launch(point);
   t = 0; sinceBreak = 0; scale = 1;
   meltAt = breaks === 2 ? 0 : -1;
-  if (breaks >= 2) splatter.burst(shards);
+  if (breaks === 2) splatter.burst(shards);
+  cosmic = breaks >= 3;
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
@@ -386,17 +423,18 @@ function resize() {
 
 const clock = new THREE.Clock();
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = Math.min(clock.getDelta(), 0.1);
   resize();
 
   if (state === 'breaking') {
     sinceBreak += dt;
     // the first instant runs at full speed, then time all but stops
-    let target = sinceBreak < 0.13 ? 1 : 0.018;
+    // the third time it does not stop: the pieces keep going, out to where they will shine
+    let target = sinceBreak < 0.13 ? 1 : (cosmic ? 0.8 : 0.018);
     if (holding) target = -0.55;
     const k = holding ? 3 : (sinceBreak < 0.13 ? 60 : 7);
     scale += (target - scale) * Math.min(1, dt * k);
-    t = Math.min(t + dt * scale, 3);
+    t = Math.min(t + dt * scale, cosmic ? 40 : 3);
     if (meltAt >= 0) {
       // the gold flashes hot and leaves the seams in the instant of the burst
       if (meltAt === 0) { meltGold(); meltAt = 1; }
@@ -418,6 +456,7 @@ function frame() {
     glaze.emissiveIntensity = 2.6 * heat * heat;
   }
 
+  universe.follow(camera);
   flock.update(dt, performance.now() / 1000, camera.position);
   splatter.update(dt, holding && state === 'breaking');
   controls.update();
@@ -426,7 +465,7 @@ function frame() {
 }
 
 // for checking the story from the console
-window.__kintsugi = { get breaks() { return breaks; }, get state() { return state; }, get meltAt() { return meltAt; }, splatter };
+window.__kintsugi = { get breaks() { return breaks; }, set breaks(n) { breaks = n; }, get state() { return state; }, get meltAt() { return meltAt; }, splatter, universe, camera };
 
 loadFracture('wasm/fracture.wasm').then(() => {
   intact();
