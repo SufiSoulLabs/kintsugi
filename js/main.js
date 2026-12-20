@@ -6,7 +6,7 @@ import { paintVase, TEX_W, TEX_H } from './paint.js';
 import { loadFracture, breakVase } from './fracture.js';
 import { Flock, basisQuat, setGlow } from './birds.js';
 import { Universe } from './universe.js';
-import { Splatter } from './splatter.js';
+import { Splatter, STAR_DENSITY } from './splatter.js';
 import { COSMOS_GLSL } from './cosmos.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -213,7 +213,8 @@ function poseCosmic(t) {
   goldArrived = Math.max(goldArrived, THREE.MathUtils.smoothstep(t, 0.02, 0.45));
   const arrive = goldArrived;
   const lift = THREE.MathUtils.smoothstep(u, 0.5, 0.95);
-  if (lift > 0 && !universe.gold) universe.setGoldStars(splatter.specks, camera);
+  if (lift > 0 && !universe.gold) universe.setGoldStars(splatter.specks, camera, STAR_DENSITY);
+  universe.goldSettle(THREE.MathUtils.smoothstep(t, 2.4, 4.5));
   universe.goldFade(lift);
   splatter.showAt(arrive * (1 - lift));
 }
@@ -338,7 +339,8 @@ function strike(point) {
   meltAt = breaks === 2 ? 0 : -1;
   if (breaks === 2) splatter.burst(shards);
   cosmic = breaks >= 3;
-  if (cosmic) { universe.clearGold(); splatter.makeSpecks(); goldArrived = 0; }
+  // the mist from the second break is still on the glass; if somehow it is not, it lands now
+  if (cosmic) { universe.clearGold(); if (!splatter.specks.length) splatter.makeSpecks(); goldArrived = splatter.k > 0.99 ? 1 : 0; }
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
@@ -380,7 +382,7 @@ function healed() {
   const fresh = shards.map(s => s.edges);
   sealed.push(...fresh);
   if (breaks === 1) gild(fresh);
-  else { splatter.end(); sealWithNight(sealed); }
+  else sealWithNight(sealed);   // the gold mist stays on the glass
   controls.autoRotate = !reduceMotion;
   say('Tap it to crack it again');
 }

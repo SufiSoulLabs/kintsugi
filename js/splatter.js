@@ -4,6 +4,8 @@
 // back pulls every speck home again.
 import * as THREE from 'three';
 
+export const STAR_DENSITY = 9000;   // gold stars per steradian of sky
+
 function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
 
 export class Splatter {
@@ -44,22 +46,31 @@ export class Splatter {
 
   // a fine mist of gold: thousands of tiny, soft specks, gathered toward the
   // edges and corners of the screen and fading out toward the middle
+  // The mist is the stars, though nobody can tell yet. The specks are spread
+  // evenly, at exactly the density of the gold stars that will fill the sky,
+  // and only their brightness gathers toward the edges of the screen. So when
+  // the universe opens they can simply stay where they are and shine.
   makeSpecks() {
     const r = Math.random, W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
     const R = Math.hypot(cx, cy);
-    const scale = Math.max(0.8, Math.min(W, H) / 800);
+    const cam = this.camera;
+    const fv = THREE.MathUtils.degToRad(cam.fov), fh = 2 * Math.atan(Math.tan(fv / 2) * (W / H));
+    const solid = 4 * Math.asin(Math.sin(fh / 2) * Math.sin(fv / 2));
+    const n = Math.round(STAR_DENSITY * solid);
     const s = [];
-    const target = Math.round(16000 * Math.min(1.6, (W * H) / (900 * 700)));
-    while (s.length < target) {
-      const x = r() * W, y = r() * H;
+    for (let i = 0; i < n; i++) {
+      // even across the view's solid angle, not across its pixels
+      const v = new THREE.Vector3(gauss(r), gauss(r), gauss(r)).normalize();
+      const local = v.clone().applyQuaternion(cam.quaternion).add(cam.position).project(cam);
+      if (local.z > 1 || Math.abs(local.x) > 1 || Math.abs(local.y) > 1) { i--; continue; }
+      const x = (local.x + 1) / 2 * W, y = (1 - local.y) / 2 * H;
       const d = Math.hypot(x - cx, y - cy) / R;
       const edge = Math.max(Math.abs(x - cx) / cx, Math.abs(y - cy) / cy);
-      const want = Math.pow(Math.max(0, (edge - 0.4) / 0.6), 1.7) + Math.pow(d, 4) * 0.3;
-      if (r() > want) continue;
+      const w = Math.min(1, Math.pow(Math.max(0, (edge - 0.35) / 0.65), 1.5) + Math.pow(d, 4) * 0.3);
       s.push({
-        x, y, rad: (0.45 + Math.pow(r(), 3) * 1.3) * scale,
-        alpha: (0.5 + r() * 0.5) * Math.min(1, want * 1.4 + 0.3),
-        glint: r() < 0.04,
+        x, y, rad: 0.55 + Math.pow(r(), 6) * 0.8,
+        alpha: (0.6 + r() * 0.4) * (0.05 + 0.95 * w),
+        glint: r() < 0.015,
         delay: Math.pow(d, 1.5) * 0.55 + r() * 0.12, tone: r()
       });
     }
@@ -86,8 +97,8 @@ export class Splatter {
     if (!this.active) return;
     this.age += dt;
     // the specks land in a fraction of a second; holding time back lifts them off again
-    if (holding) this.k = Math.max(0, this.k - dt * 0.8);
-    else if (this.age > 0.08) this.k = Math.min(1, this.k + dt * 1.6);
+    // once landed the mist stays on the glass, even when time is turned back
+    if (this.age > 0.08) this.k = Math.min(1, this.k + dt * 1.6);
 
     // the spray only exists for the instant of the burst
     const t = holding ? 9 : this.age;
@@ -113,22 +124,17 @@ export class Splatter {
     g.clearRect(0, 0, this.cv.width, this.cv.height);
     if (k <= 0) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // a faint gold haze where the mist is thickest
-    const W = innerWidth, H = innerHeight;
-    const hz = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.32, W / 2, H / 2, Math.hypot(W, H) * 0.55);
-    hz.addColorStop(0, 'rgba(232, 184, 90, 0)'); hz.addColorStop(1, `rgba(232, 184, 90, ${0.22 * Math.min(1, k * 1.5)})`);
-    g.fillStyle = hz; g.fillRect(0, 0, W, H);
     for (const s of this.specks) {
       const a = (k * 0.75 - s.delay) / 0.15;
       if (a <= 0) continue;
       const e = Math.min(1, a);
       g.globalAlpha = s.alpha * e;
-      g.fillStyle = s.tone < 0.5 ? '#d9a948' : (s.tone < 0.85 ? '#ecc56c' : '#fff0c4');
+      g.fillStyle = s.tone < 0.55 ? '#b9832a' : (s.tone < 0.9 ? '#d9a440' : '#f3cf78');
       g.beginPath(); g.arc(s.x, s.y, s.rad, 0, Math.PI * 2); g.fill();
       if (s.glint) {
         // the odd speck catches the light
-        g.globalAlpha = 0.18 * e;
-        g.beginPath(); g.arc(s.x, s.y, s.rad * 3.2, 0, Math.PI * 2); g.fill();
+        g.globalAlpha = 0.12 * e * s.alpha;
+        g.beginPath(); g.arc(s.x, s.y, s.rad * 2.6, 0, Math.PI * 2); g.fill();
       }
     }
     g.globalAlpha = 1;
