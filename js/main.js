@@ -424,6 +424,9 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+// for checking the story from the console
+window.__kintsugi = { get breaks() { return breaks; }, get state() { return state; }, get meltAt() { return meltAt; }, river };
+
 loadFracture('wasm/fracture.wasm').then(() => {
   intact();
   state = 'whole';

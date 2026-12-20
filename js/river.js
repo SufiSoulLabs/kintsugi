@@ -1,13 +1,14 @@
-// The second break: the gold in the seams melts, runs off the hanging shards in
-// droplets and gathers into a slow river of molten gold that winds through them.
-// Like the swallows, the gold moves in ordinary time while the shards stay frozen.
+// The second break: the gold in the seams melts and sprays off the hanging shards
+// as a fine mist, which drifts into a winding stream of gold dust: dense and bright
+// along its middle, thinning to a haze at its edges. Like the swallows, the gold
+// moves in ordinary time while the shards stay frozen.
 import * as THREE from 'three';
 
-const ADD = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+const SAMPLES = 512;
 
 function makeCurve() {
-  const pts = [];
   // a meander, not a spring: uneven turns, drifting in and out among the shards
+  const pts = [];
   const n = 13;
   let a = 0.4;
   for (let i = 0; i < n; i++) {
@@ -18,84 +19,89 @@ function makeCurve() {
   return new THREE.CatmullRomCurve3(pts, false, 'centripetal');
 }
 
-const vert = /* glsl */`
-  attribute vec3 centre;
-  uniform float uTime, uWidth;
-  varying vec2 vUv;
-  varying vec3 vN, vView;
+function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
+
+const streamVert = /* glsl */`
+  uniform sampler2D uPath;          // row 0: centre, row 1: normal, row 2: binormal
+  uniform float uTime, uReveal, uPx;
+  attribute vec4 aSeed;             // u, angle, radius, speed
+  attribute float aMist;            // 0 core grain, 1 haze at the edge
+  varying float vA, vMist, vGlint;
+  vec3 at(float row, float u) { return texture2D(uPath, vec2(u, (row + .5) / 3.)).xyz; }
   void main() {
-    vUv = uv;
-    float x = uv.x;
-    // taper the two ends, and let the stream swell and thin as it flows
-    float w = smoothstep(0., .06, x) * smoothstep(1., .94, x);
-    w *= .55 + .45 * (.5 + .5 * sin(x * 9. + 1.3)) + .12 * sin(x * 60. - uTime * 1.6);
-    vec3 p = centre + (position - centre) * w * uWidth;
-    vec4 wp = modelMatrix * vec4(p, 1.);
-    vN = normalize(mat3(modelMatrix) * normal);
-    vView = normalize(cameraPosition - wp.xyz);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    float u = fract(aSeed.x + uTime * aSeed.w);
+    // the edge haze breathes outward and back as it drifts
+    float r = aSeed.z * (1. + aMist * (.35 * sin(uTime * .7 + aSeed.y * 3.) + .25));
+    float ang = aSeed.y + uTime * (.25 + aMist * .4);
+    vec3 p = at(0., u) + (at(1., u) * cos(ang) + at(2., u) * sin(ang)) * r;
+    // the stream thins at both ends and only reaches as far as the gold has run
+    float ends = smoothstep(0., .05, u) * smoothstep(1., .95, u);
+    float shown = smoothstep(uReveal, uReveal - .04, u);
+    vA = ends * shown;
+    vMist = aMist;
+    vGlint = pow(.5 + .5 * sin(uTime * 3. + aSeed.y * 17.), 12.);
+    vec4 mv = modelViewMatrix * vec4(p, 1.);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uPx * mix(1.1, 2.4, aMist) * (1. + vGlint * (1. - aMist)) / -mv.z;
   }
 `;
-const coreFrag = /* glsl */`
-  uniform float uTime, uReveal, uFade;
-  varying vec2 vUv;
-  varying vec3 vN, vView;
+const streamFrag = /* glsl */`
+  varying float vA, vMist, vGlint;
   void main() {
-    if (vUv.x > uReveal) discard;
-    float x = vUv.x;
-    // molten bands drifting downstream, hotter in the middle of the stream
-    float flow = .5 + .5 * sin(x * 140. - uTime * 2.4 + sin(x * 31. + uTime) * 2.);
-    float edge = pow(abs(dot(vN, vView)), 1.4);
-    vec3 deep = vec3(.42, .16, .02), hot = vec3(1.5, .86, .26), white = vec3(2.6, 2.1, 1.2);
-    vec3 c = mix(deep, hot, edge);
-    c = mix(c, white, pow(flow, 6.) * edge);
-    float head = smoothstep(uReveal, uReveal - .025, x);
-    gl_FragColor = vec4(c * (0.6 + 0.4 * head) * uFade, 1.);
-    if (uFade < .999) gl_FragColor.a = uFade;
-  }
-`;
-const glowFrag = /* glsl */`
-  uniform float uReveal, uFade, uTime;
-  varying vec2 vUv;
-  varying vec3 vN, vView;
-  void main() {
-    if (vUv.x > uReveal) discard;
-    float f = pow(abs(dot(vN, vView)), 3.);
-    float pulse = .8 + .2 * sin(vUv.x * 40. - uTime * 1.2);
-    gl_FragColor = vec4(vec3(1., .55, .15) * f * .9 * pulse * uFade, 0.);
+    vec2 c = gl_PointCoord - .5;
+    float d = length(c);
+    if (d > .5) discard;
+    float soft = smoothstep(.5, .0, d);
+    vec3 gold = mix(vec3(.86, .6, .2), vec3(1., .9, .6), vGlint);
+    vec3 haze = vec3(.95, .74, .38);
+    vec3 col = mix(gold, haze, vMist);
+    float a = vA * soft * mix(.85, .16, vMist);
+    gl_FragColor = vec4(col, a);
   }
 `;
 
 export class River {
   constructor(scene) {
     this.curve = makeCurve();
-    const make = (radius, frag, extra) => {
-      const g = new THREE.TubeGeometry(this.curve, 700, radius, 12, false);
-      const uv = g.attributes.uv.array, c = new Float32Array(g.attributes.position.count * 3), tmp = new THREE.Vector3();
-      for (let i = 0; i < g.attributes.position.count; i++) {
-        this.curve.getPointAt(Math.min(uv[2 * i], 1), tmp);
-        c[3 * i] = tmp.x; c[3 * i + 1] = tmp.y; c[3 * i + 2] = tmp.z;
-      }
-      g.setAttribute('centre', new THREE.BufferAttribute(c, 3));
-      const m = new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: this.uniforms, ...extra });
-      return new THREE.Mesh(g, m);
-    };
-    this.uniforms = { uTime: { value: 0 }, uReveal: { value: 0 }, uFade: { value: 1 }, uWidth: { value: 1 } };
-    this.core = make(0.065, coreFrag, { transparent: true });
-    this.glow = make(0.2, glowFrag, { transparent: true, depthWrite: false, ...ADD });
-    this.group = new THREE.Group();
-    this.group.add(this.core, this.glow);
-    this.group.visible = false;
-    scene.add(this.group);
+    const frames = this.curve.computeFrenetFrames(SAMPLES - 1, false);
+    const data = new Float32Array(SAMPLES * 3 * 4), tmp = new THREE.Vector3();
+    for (let i = 0; i < SAMPLES; i++) {
+      this.curve.getPointAt(i / (SAMPLES - 1), tmp);
+      const rows = [tmp, frames.normals[i], frames.binormals[i]];
+      rows.forEach((v, row) => { const o = (row * SAMPLES + i) * 4; data[o] = v.x; data[o + 1] = v.y; data[o + 2] = v.z; data[o + 3] = 1; });
+    }
+    const path = new THREE.DataTexture(data, SAMPLES, 3, THREE.RGBAFormat, THREE.FloatType);
+    path.magFilter = THREE.LinearFilter; path.minFilter = THREE.LinearFilter; path.needsUpdate = true;
 
-    // droplets of melted gold running from the shards into the stream
-    this.N = 420;
+    // the stream: grains packed along its middle, a wide soft haze around them
+    const N = 16000, r = Math.random;
+    const seed = new Float32Array(N * 4), mist = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const m = i < N * 0.62 ? 0 : 1;
+      const rad = m ? 0.06 + Math.abs(gauss(r)) * 0.11 : Math.abs(gauss(r)) * 0.03;
+      seed.set([r(), r() * Math.PI * 2, rad, (0.012 + r() * 0.01) * (m ? 0.7 : 1)], i * 4);
+      mist[i] = m;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+    g.setAttribute('aMist', new THREE.BufferAttribute(mist, 1));
+    this.uniforms = { uPath: { value: path }, uTime: { value: 0 }, uReveal: { value: 0 }, uPx: { value: 30 } };
+    this.stream = new THREE.Points(g, new THREE.ShaderMaterial({
+      vertexShader: streamVert, fragmentShader: streamFrag, uniforms: this.uniforms,
+      transparent: true, depthWrite: false
+    }));
+    this.stream.frustumCulled = false;
+    this.stream.visible = false;
+    scene.add(this.stream);
+
+    // the spray: gold misting off the broken edges of the shards and drifting into the stream
+    this.N = 2600;
     const pg = new THREE.BufferGeometry();
     this.dpos = new Float32Array(this.N * 3);
     pg.setAttribute('position', new THREE.BufferAttribute(this.dpos, 3));
     this.drops = new THREE.Points(pg, new THREE.PointsMaterial({
-      color: 0xffc35a, size: 0.035, sizeAttenuation: true, transparent: true, opacity: 1,
-      depthWrite: false, ...ADD
+      color: 0xe2a94a, size: 0.012, sizeAttenuation: true, transparent: true, opacity: 0.75, depthWrite: false
     }));
     this.drops.visible = false;
     this.drops.frustumCulled = false;
@@ -104,41 +110,44 @@ export class River {
     this.reveal = 0; this.active = false; this.age = 0;
   }
 
-  // shards: the hanging pieces, whose gold is about to melt
+  // shards: the hanging pieces whose gold is about to melt
   melt(shards) {
-    this.active = true; this.age = 0; this.reveal = 0; this.uniforms.uFade.value = 1;
-    this.group.visible = true; this.drops.visible = true;
+    this.active = true; this.age = 0; this.reveal = 0;
+    this.stream.visible = true; this.drops.visible = true;
     this.d = [];
+    const r = Math.random;
     for (let i = 0; i < this.N; i++) {
-      const s = shards[Math.floor(Math.random() * shards.length)];
-      const u = Math.random();
-      this.d.push({
-        s, off: new THREE.Vector3((Math.random() - .5) * .2, (Math.random() - .5) * .2, (Math.random() - .5) * .2),
-        to: this.curve.getPointAt(u), start: 0.7 + u * 3.0 * Math.random() + Math.random() * 0.6, dur: 0.9 + Math.random() * 1.1
-      });
+      const s = shards[Math.floor(r() * shards.length)];
+      const u = r();
+      // leave from the rim of the piece, and puff outward a little before being drawn in
+      const off = new THREE.Vector3(gauss(r), gauss(r), gauss(r)).normalize().multiplyScalar(s.radius * (0.7 + r() * 0.3));
+      const to = this.curve.getPointAt(u).add(new THREE.Vector3(gauss(r), gauss(r), gauss(r)).multiplyScalar(0.06));
+      this.d.push({ s, off, puff: off.clone().normalize().multiplyScalar(0.08 + r() * 0.18), to, start: 0.5 + u * 2.6 + r() * 0.8, dur: 1.2 + r() * 1.4 });
     }
   }
 
   update(dt, time, holding) {
     this.uniforms.uTime.value = time;
+    this.uniforms.uPx.value = 30 * Math.min(devicePixelRatio, 2) * (innerHeight / 700);
     if (!this.active) return;
     this.age += dt;
     if (holding) this.reveal = Math.max(0, this.reveal - dt * 0.5);
-    else if (this.age > 0.8) this.reveal = Math.min(1, this.reveal + dt * 0.28);
+    else if (this.age > 0.9) this.reveal = Math.min(1.05, this.reveal + dt * 0.3);
     this.uniforms.uReveal.value = this.reveal;
 
     const from = new THREE.Vector3();
     let live = 0;
     for (let i = 0; i < this.d.length; i++) {
       const d = this.d[i];
-      let k = holding ? 1 : (this.age - d.start) / d.dur;
+      const k = holding ? 1 : (this.age - d.start) / d.dur;
       if (k < 0 || k >= 1) { this.dpos[3 * i + 1] = -999; continue; }
       live++;
       from.copy(d.s.mesh.position).add(d.off);
       const e = k * k * (3 - 2 * k);
-      this.dpos[3 * i] = from.x + (d.to.x - from.x) * e;
-      this.dpos[3 * i + 1] = from.y + (d.to.y - from.y) * e - Math.sin(k * Math.PI) * 0.25;
-      this.dpos[3 * i + 2] = from.z + (d.to.z - from.z) * e;
+      const puff = Math.sin(Math.min(k * 2, 1) * Math.PI * 0.5) * (1 - e);
+      this.dpos[3 * i] = from.x + (d.to.x - from.x) * e + d.puff.x * puff;
+      this.dpos[3 * i + 1] = from.y + (d.to.y - from.y) * e + d.puff.y * puff;
+      this.dpos[3 * i + 2] = from.z + (d.to.z - from.z) * e + d.puff.z * puff;
     }
     this.drops.geometry.attributes.position.needsUpdate = true;
     this.drops.visible = live > 0;
@@ -147,6 +156,6 @@ export class River {
   // the gold has gone back into the vase
   end() {
     this.active = false; this.reveal = 0;
-    this.group.visible = false; this.drops.visible = false;
+    this.stream.visible = false; this.drops.visible = false;
   }
 }
