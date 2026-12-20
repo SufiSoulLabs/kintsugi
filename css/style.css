@@ -47,3 +47,10 @@ body {
   #stage { transition: none; }
   .hint.show { animation: none; opacity: 1; transform: translate(-50%, 0); }
 }
+
+/* gold that has landed on the glass between you and the vase */
+.splatter {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1.5px rgba(80, 50, 10, .35));
+}

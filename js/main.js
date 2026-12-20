@@ -5,7 +5,7 @@ import { makeProfile } from './profile.js';
 import { paintVase, TEX_W, TEX_H } from './paint.js';
 import { loadFracture, breakVase } from './fracture.js';
 import { Flock, basisQuat } from './birds.js';
-import { River } from './river.js';
+import { Splatter } from './splatter.js';
 import { COSMOS_GLSL } from './cosmos.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -60,7 +60,7 @@ scene.add(shadow);
 const profile = makeProfile();
 const painting = paintVase(profile);
 const flock = new Flock(scene, painting.birds.length);
-const river = new River(scene);
+const splatter = new Splatter(scene, camera);
 const sealed = [];   // every crack line that has ever been mended
 
 // what the glaze looks like now: the painting, plus every repair laid over it
@@ -285,13 +285,13 @@ function strike(point) {
   launch(point);
   t = 0; sinceBreak = 0; scale = 1;
   meltAt = breaks === 2 ? 0 : -1;
-  if (breaks >= 2) river.melt(shards);
+  if (breaks >= 2) splatter.burst(shards);
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
 }
 
-// the second mending: the gold is gone into the river, so every seam, old and new,
+// the second mending: the gold has burst away, so every seam, old and new,
 // is sealed with night instead, and looks into the universe
 function sealWithNight(edgesList) {
   sg.clearRect(0, 0, TEX_W, TEX_H);
@@ -327,7 +327,7 @@ function healed() {
   const fresh = shards.map(s => s.edges);
   sealed.push(...fresh);
   if (breaks === 1) gild(fresh);
-  else { river.end(); sealWithNight(sealed); }
+  else { splatter.end(); sealWithNight(sealed); }
   controls.autoRotate = !reduceMotion;
   say('Tap it to crack it again');
 }
@@ -398,8 +398,9 @@ function frame() {
     scale += (target - scale) * Math.min(1, dt * k);
     t = Math.min(t + dt * scale, 3);
     if (meltAt >= 0) {
-      if (meltAt === 0 && sinceBreak > 0.35) { meltGold(); meltAt = 1; }
-      else if (meltAt === 1 && sinceBreak > 1.4) { goldGone(); meltAt = 2; }
+      // the gold flashes hot and leaves the seams in the instant of the burst
+      if (meltAt === 0) { meltGold(); meltAt = 1; }
+      else if (meltAt === 1 && sinceBreak > 0.1) { goldGone(); meltAt = 2; }
     }
     let peeled = false;
     for (const p of peelPlan) if (!p.done && sinceBreak >= p.at) { p.done = true; flock.peel(p.i, p.attach, p.size); peeled = true; }
@@ -418,14 +419,14 @@ function frame() {
   }
 
   flock.update(dt, performance.now() / 1000, camera.position);
-  river.update(dt, performance.now() / 1000, holding && state === 'breaking');
+  splatter.update(dt, holding && state === 'breaking');
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
 // for checking the story from the console
-window.__kintsugi = { get breaks() { return breaks; }, get state() { return state; }, get meltAt() { return meltAt; }, river };
+window.__kintsugi = { get breaks() { return breaks; }, get state() { return state; }, get meltAt() { return meltAt; }, splatter };
 
 loadFracture('wasm/fracture.wasm').then(() => {
   intact();
