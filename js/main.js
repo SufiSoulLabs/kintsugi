@@ -86,12 +86,14 @@ function tex(cv, srgb) {
   return t;
 }
 const colourTex = tex(colourCv, true), ormTex = tex(ormCv, false), heatTex = tex(heatCv, true), cosmicTex = tex(cosmicCv, false);
+const layer = { seams: 1, cracks: 1 };   // how strongly each repair shows, for the ending
 function composite() {
   cg.drawImage(painting.canvas, 0, 0);
   // birds still on the glaze, or the faint ghost of one that has flown
   flock.birds.forEach((b, i) => painting.drawBird(cg, i, b.state === 'painted' ? 1 : 0.09));
-  cg.drawImage(seamCv, 0, 0);
-  cg.drawImage(crackCv, 0, 0);
+  cg.globalAlpha = layer.seams; cg.drawImage(seamCv, 0, 0);
+  cg.globalAlpha = layer.cracks; cg.drawImage(crackCv, 0, 0);
+  cg.globalAlpha = 1;
   colourTex.needsUpdate = true;
 }
 composite();
@@ -102,17 +104,19 @@ const glaze = new THREE.MeshPhysicalMaterial({
   side: THREE.DoubleSide
 });
 // the black seams are windows: through them you see the universe, not a picture of it
+const cosmicAmt = { value: 1 };
 glaze.onBeforeCompile = sh => {
   sh.uniforms.cosmicMap = { value: cosmicTex };
+  sh.uniforms.uCosmicAmt = cosmicAmt;
   sh.uniforms.uCosmosScale = { value: 7 };
   sh.uniforms.uNebula = { value: 1.7 };
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vWorldK;')
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldK = (modelMatrix * vec4(transformed, 1.0)).xyz;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D cosmicMap;\nvarying vec3 vWorldK;\n' + COSMOS_GLSL)
+    .replace('#include <common>', '#include <common>\nuniform sampler2D cosmicMap;\nuniform float uCosmicAmt;\nvarying vec3 vWorldK;\n' + COSMOS_GLSL)
     .replace('#include <dithering_fragment>', `
-      float kMask = texture2D(cosmicMap, vMapUv).r;
+      float kMask = texture2D(cosmicMap, vMapUv).r * uCosmicAmt;
       if (kMask > 0.002) {
         vec3 kDir = normalize(vWorldK - cameraPosition);
         vec3 kSky = cosmos(kDir);
@@ -369,6 +373,53 @@ function healed() {
   say('Tap it to crack it again');
 }
 
+// ---------- the ending: everything runs backwards to the very first vase ----------
+let awe = 0, returning = false, endT = 0;
+function beginEnding() {
+  state = 'ending'; endT = 0; holding = false;
+  t = 0; pose(0); cosmic = false; universe.set(0, 0); setGlow(0);
+  // the night seams are still there, and under them the whole history of repairs
+  const all = [...sealed, ...shards.map(s => s.edges)];
+  sg.clearRect(0, 0, TEX_W, TEX_H);
+  drawSeams(all, sg, '#c98f2a', 6.5); drawSeams(all, sg, '#f2c862', 3.2);
+  kg.clearRect(0, 0, TEX_W, TEX_H);
+  drawSeams(all, kg, 'rgba(48, 54, 70, .95)', 2.6); drawSeams(all, kg, 'rgba(255, 255, 255, .5)', 0.6);
+  xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H);
+  drawSeams(all, xg, 'rgb(128,128,128)', 17); drawSeams(all, xg, '#fff', 12);
+  cosmicTex.needsUpdate = true;
+  cosmicAmt.value = 1; layer.seams = 0; layer.cracks = 0;
+  composite();
+  // the gold mist comes back to the glass, ready to return to the seams
+  splatter.showAt(1);
+  flock.birds.forEach((b, i) => flock.land(i, 0.4 + i * 0.22));
+  controls.autoRotate = false;
+}
+const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+function ending(dt) {
+  endT += dt;
+  const e1 = ramp(endT, 0.2, 1.8), e2 = ramp(endT, 2.0, 3.6), e3 = ramp(endT, 3.8, 5.4);
+  cosmicAmt.value = 1 - e1;                 // night closes, and the gold returns into the seams
+  splatter.showAt(1 - e1);
+  layer.seams = e1 * (1 - e2);              // then the gold gives way to the bare crack
+  layer.cracks = e2 * (1 - e3);             // and the crack seals
+  composite();
+  if (endT > 5.6 && flock.landed()) reset();
+}
+function reset() {
+  sealed.length = 0; breaks = 0; awe = 0; returning = false; meltAt = -1;
+  for (const c of [sg, kg]) c.clearRect(0, 0, TEX_W, TEX_H);
+  xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H); cosmicTex.needsUpdate = true;
+  og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H); ormTex.needsUpdate = true;
+  layer.seams = 1; layer.cracks = 1; cosmicAmt.value = 1;
+  splatter.end();
+  intact();
+  composite();
+  state = 'whole';
+  controls.autoRotate = !reduceMotion;
+  say('Tap the vase');
+}
+flock.onLand = () => composite();
+
 // ---------- input: tap to break, drag to orbit, hold to rewind ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 let down = null, holdTimer = 0;
@@ -431,10 +482,13 @@ function frame() {
     // the first instant runs at full speed, then time all but stops
     // the third time it does not stop: the pieces keep going, out to where they will shine
     let target = sinceBreak < 0.13 ? 1 : (cosmic ? 0.8 : 0.018);
-    if (holding) target = -0.55;
+    // once the universe has stood a while, time turns back on its own
+    if (cosmic && universe.fade >= 1) { awe += dt; if (awe > 10 && !returning) { returning = true; say('Time turns back'); } }
+    if (returning) target = -1.4;
+    if (holding) target = cosmic ? -1.4 : -0.55;
     const k = holding ? 3 : (sinceBreak < 0.13 ? 60 : 7);
     scale += (target - scale) * Math.min(1, dt * k);
-    t = Math.min(t + dt * scale, cosmic ? 40 : 3);
+    t = Math.min(t + dt * scale, cosmic ? 7 : 3);
     if (meltAt >= 0) {
       // the gold flashes hot and leaves the seams in the instant of the burst
       if (meltAt === 0) { meltGold(); meltAt = 1; }
@@ -443,9 +497,10 @@ function frame() {
     let peeled = false;
     for (const p of peelPlan) if (!p.done && sinceBreak >= p.at) { p.done = true; flock.peel(p.i, p.attach, p.size); peeled = true; }
     if (peeled) composite();
-    if (t <= 0 && sinceBreak > 0.3) { peelPlan = []; healed(); }
+    if (t <= 0 && sinceBreak > 0.3) { peelPlan = []; if (cosmic) beginEnding(); else healed(); }
     else pose(Math.max(t, 0));
   }
+  if (state === 'ending') ending(dt);
   if (shake > 0) {
     shake = Math.max(0, shake - dt * 5);
     const w = Math.sin(performance.now() * 0.09) * 0.022 * shake * shake;

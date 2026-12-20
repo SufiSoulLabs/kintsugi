@@ -10,10 +10,13 @@ Rebuild the Rust fracture engine: `cd rust && ~/.cargo/bin/cargo build --release
 - Stage 3: second break bursts the gold out of the seams: a spray flies past the viewer and settles as a fine gold mist across the edges of the screen, which lift off again on rewind (js/splatter.js); heal seals every seam, old and new, in black that looks into a procedural universe (js/cosmos.js, injected into the glaze shader in main.js).
 
 - Stage 4: third break throws the pieces out into space (no slow-down); each shard shrinks into a star as it gets far (sprites from js/universe.js), the room fades to a cosmos sky, and a Milky Way of 60,000 points with gold dust and a dark lane rises once the sky is dark. Swallows glow faintly blue in space.
+- Stage 5 (ending): 10 s after the universe forms (or on hold), time turns back by itself: stars fly home as shards, the sky fades, then on the whole vase the night seams turn back to gold while the gold mist leaves the screen, the gold fades to hairline cracks, the cracks seal, and the swallows fly home and settle back into the glaze. Then everything resets to the first vase.
+- The user has minor suggestions to give now that the whole piece is done.
+- Debug hook window.__kintsugi in main.js: remove before publishing.
 
-## Next (the story the user approved)
+## The story the user approved
 3. (done) Second break: the gold seams melt into a glowing gold river winding through the frozen shards. On heal the seams are black, with stars and nebulae showing through them.
 4. (done) Third break: the pieces are thrown away, each shard becomes a star, the gold river becomes the Milky Way, and the universe fills the scene. Swallows keep circling. Show this moment early: the user wants to see it to judge it.
-5. Ending: everything reverses back to the very first scene, as if time is running backwards (stars to shards, Milky Way to gold, cracks sealing, swallows returning to the glaze), until it is an ordinary porcelain vase again.
+5. (done) Ending: everything reverses back to the very first scene, as if time is running backwards (stars to shards, Milky Way to gold, cracks sealing, swallows returning to the glaze), until it is an ordinary porcelain vase again.
 - Open question for the user: the swallows circle close and cross in front of the vase; they may want them farther back.
 - Publish later as SufiSoulLabs/kintsugi on GitHub Pages, but only after the user approves. Never change the SufiSoulLabs site repo.

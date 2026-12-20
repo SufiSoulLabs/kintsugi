@@ -134,6 +134,14 @@ export class Splatter {
     g.globalAlpha = 1;
   }
 
+  // show the mist at a given amount, for the ending
+  showAt(k) {
+    if (!this.specks.length) this.makeSpecks();
+    this.active = false;
+    this.k = k;
+    if (Math.abs(k - this.drawn) > 0.004) this.draw();
+  }
+
   // the gold has gone back into the vase
   end() {
     this.active = false; this.k = 0; this.draw();

@@ -73,7 +73,21 @@ export class Flock {
     b.state = 'peeling'; b.k = 0; b.attach = attach; b.scale = size;
     b.root.visible = true;
     b.root.scale.setScalar(size);
+    // remember where on the vase it was painted, so it can come home at the end
+    const s = attach.shard;
+    b.home = { pos: s.p0.clone().add(attach.local), q: attach.localQ.clone(), n: attach.normal.clone(), size };
   }
+
+  // the ending: a flying bird turns for home and settles back into the glaze
+  land(i, delay) {
+    const b = this.birds[i];
+    if (b.state === 'painted' || !b.home) return false;
+    b.state = 'landing'; b.k = -delay;
+    b.from = b.pos.clone(); b.fromQ = b.q.clone(); b.fromS = b.root.scale.x;
+    b.ctrl = b.home.pos.clone().addScaledVector(b.home.n, 1.6).add(new THREE.Vector3(0, 0.6, 0));
+    return true;
+  }
+  landed() { return this.birds.filter(b => b.state === 'landing').length === 0; }
 
   flying() { return this.birds.filter(b => b.state !== 'painted').length; }
 
@@ -81,6 +95,25 @@ export class Flock {
     const all = this.birds;
     for (const b of all) {
       if (b.state === 'painted') continue;
+
+      if (b.state === 'landing') {
+        b.k += dt / 2.4;
+        if (b.k < 0) {
+          // still circling for a moment before it turns home
+        } else {
+          const k = Math.min(1, b.k), e = k * k * (3 - 2 * k), m = 1 - e;
+          const h = b.home;
+          // along a curve that swings out over the vase and comes in flat against it
+          b.pos.set(0, 0, 0).addScaledVector(b.from, m * m).addScaledVector(b.ctrl, 2 * m * e).addScaledVector(h.pos, e * e).addScaledVector(h.n, 0.004);
+          b.q.slerpQuaternions(b.fromQ, h.q, Math.pow(e, 1.5));
+          b.root.scale.setScalar(b.fromS + (h.size - b.fromS) * e);
+          const flap = Math.sin(time * b.flapRate + b.phase) * 0.9 * (1 - e);
+          b.r.rotation.z = flap; b.l.rotation.z = -flap;
+          b.root.position.copy(b.pos); b.root.quaternion.copy(b.q);
+          if (k >= 1) { b.state = 'painted'; b.root.visible = false; this.onLand && this.onLand(b.i); }
+          continue;
+        }
+      }
 
       if (b.state === 'peeling') {
         // ride the shard, rising off its surface and opening the wings, then let go
@@ -100,7 +133,7 @@ export class Flock {
           const f = new THREE.Vector3(0, 0, 1).applyQuaternion(b.q);
           b.vel.copy(f).multiplyScalar(1.1).addScaledVector(n, 0.9).add(new THREE.Vector3(0, 0.5, 0));
         }
-      } else {
+      } else if (b.state !== 'landing' || b.k < 0) {
         // circle the scene, each in its own lane, keeping a little apart from the others
         const p = b.pos;
         const rxz = Math.hypot(p.x, p.z) || 1e-3;
