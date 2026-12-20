@@ -5,6 +5,8 @@ import { makeProfile } from './profile.js';
 import { paintVase, TEX_W, TEX_H } from './paint.js';
 import { loadFracture, breakVase } from './fracture.js';
 import { Flock, basisQuat } from './birds.js';
+import { River } from './river.js';
+import { COSMOS_GLSL } from './cosmos.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const hint = document.getElementById('hint');
@@ -58,6 +60,8 @@ scene.add(shadow);
 const profile = makeProfile();
 const painting = paintVase(profile);
 const flock = new Flock(scene, painting.birds.length);
+const river = new River(scene);
+const sealed = [];   // every crack line that has ever been mended
 
 // what the glaze looks like now: the painting, plus every repair laid over it
 const colourCv = document.createElement('canvas'); colourCv.width = TEX_W; colourCv.height = TEX_H;
@@ -66,6 +70,9 @@ const heatCv = document.createElement('canvas'); heatCv.width = TEX_W; heatCv.he
 const seamCv = document.createElement('canvas'); seamCv.width = TEX_W; seamCv.height = TEX_H;    // all gold seams so far
 const crackCv = document.createElement('canvas'); crackCv.width = TEX_W; crackCv.height = TEX_H;   // hairline cracks before it gives way
 const kg = crackCv.getContext('2d');
+const cosmicCv = document.createElement('canvas'); cosmicCv.width = TEX_W; cosmicCv.height = TEX_H;  // where the seams look into the universe
+const xg = cosmicCv.getContext('2d');
+xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H);
 const cg = colourCv.getContext('2d'), og = ormCv.getContext('2d'), hg = heatCv.getContext('2d'), sg = seamCv.getContext('2d');
 og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H);
 hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
@@ -76,7 +83,7 @@ function tex(cv, srgb) {
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-const colourTex = tex(colourCv, true), ormTex = tex(ormCv, false), heatTex = tex(heatCv, true);
+const colourTex = tex(colourCv, true), ormTex = tex(ormCv, false), heatTex = tex(heatCv, true), cosmicTex = tex(cosmicCv, false);
 function composite() {
   cg.drawImage(painting.canvas, 0, 0);
   // birds still on the glaze, or the faint ghost of one that has flown
@@ -92,6 +99,27 @@ const glaze = new THREE.MeshPhysicalMaterial({
   clearcoat: 1, clearcoatRoughness: 0.07, emissive: 0xffffff, emissiveMap: heatTex, emissiveIntensity: 0,
   side: THREE.DoubleSide
 });
+// the black seams are windows: through them you see the universe, not a picture of it
+glaze.onBeforeCompile = sh => {
+  sh.uniforms.cosmicMap = { value: cosmicTex };
+  sh.uniforms.uCosmosScale = { value: 7 };
+  sh.uniforms.uNebula = { value: 1.7 };
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vWorldK;')
+    .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldK = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform sampler2D cosmicMap;\nvarying vec3 vWorldK;\n' + COSMOS_GLSL)
+    .replace('#include <dithering_fragment>', `
+      float kMask = texture2D(cosmicMap, vMapUv).r;
+      if (kMask > 0.002) {
+        vec3 kDir = normalize(vWorldK - cameraPosition);
+        vec3 kSky = cosmos(kDir);
+        // a faint violet rim where the glaze meets the dark
+        vec3 kRim = vec3(.42, .3, .95) * smoothstep(.0, .5, kMask) * smoothstep(1., .5, kMask) * .8;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, kSky + kRim, smoothstep(.15, .7, kMask));
+      }
+      #include <dithering_fragment>`);
+};
 const inside = new THREE.MeshPhysicalMaterial({ color: 0xeef2f7, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.15, side: THREE.DoubleSide });
 const biscuit = new THREE.MeshStandardMaterial({ color: 0xf1ede6, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
 const materials = [glaze, inside, biscuit];
@@ -256,15 +284,50 @@ function strike(point) {
   kg.clearRect(0, 0, TEX_W, TEX_H); composite();
   launch(point);
   t = 0; sinceBreak = 0; scale = 1;
+  meltAt = breaks === 2 ? 0 : -1;
+  if (breaks >= 2) river.melt(shards);
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
 }
 
+// the second mending: the gold is gone into the river, so every seam, old and new,
+// is sealed with night instead, and looks into the universe
+function sealWithNight(edgesList) {
+  sg.clearRect(0, 0, TEX_W, TEX_H);
+  og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H);
+  xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H);
+  drawSeams(edgesList, xg, 'rgb(128,128,128)', 17);
+  drawSeams(edgesList, xg, '#fff', 12);
+  hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
+  drawSeams(edgesList, hg, '#6d4cff', 20);
+  drawSeams(edgesList, hg, '#d8ccff', 3);
+  composite(); ormTex.needsUpdate = true; heatTex.needsUpdate = true; cosmicTex.needsUpdate = true;
+  heat = 1;
+}
+
+// the gold on the hanging shards glows, then runs off them
+let meltAt = -1;
+function meltGold() {
+  hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
+  drawSeams(sealed, hg, '#ff9a30', 10);
+  drawSeams(sealed, hg, '#fff2c8', 3);
+  heatTex.needsUpdate = true;
+  heat = 0.85;
+}
+function goldGone() {
+  sg.clearRect(0, 0, TEX_W, TEX_H);
+  og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H);
+  composite(); ormTex.needsUpdate = true;
+}
+
 function healed() {
   state = 'whole';
   t = 0; pose(0);
-  gild(shards.map(s => s.edges));
+  const fresh = shards.map(s => s.edges);
+  sealed.push(...fresh);
+  if (breaks === 1) gild(fresh);
+  else { river.end(); sealWithNight(sealed); }
   controls.autoRotate = !reduceMotion;
   say('Tap it to crack it again');
 }
@@ -334,6 +397,10 @@ function frame() {
     const k = holding ? 3 : (sinceBreak < 0.13 ? 60 : 7);
     scale += (target - scale) * Math.min(1, dt * k);
     t = Math.min(t + dt * scale, 3);
+    if (meltAt >= 0) {
+      if (meltAt === 0 && sinceBreak > 0.35) { meltGold(); meltAt = 1; }
+      else if (meltAt === 1 && sinceBreak > 1.4) { goldGone(); meltAt = 2; }
+    }
     let peeled = false;
     for (const p of peelPlan) if (!p.done && sinceBreak >= p.at) { p.done = true; flock.peel(p.i, p.attach, p.size); peeled = true; }
     if (peeled) composite();
@@ -351,6 +418,7 @@ function frame() {
   }
 
   flock.update(dt, performance.now() / 1000, camera.position);
+  river.update(dt, performance.now() / 1000, holding && state === 'breaking');
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

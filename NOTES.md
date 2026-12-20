@@ -7,8 +7,10 @@ Rebuild the Rust fracture engine: `cd rust && ~/.cargo/bin/cargo build --release
 - Stage 1: blue-and-white vase (js/profile.js shape, js/paint.js painting). Each tap cracks it along the real fracture lines; the 4th tap shatters it (Rust/WASM Voronoi fracture, rust/src/lib.rs, js/fracture.js). Time slows to about 1/50; drag to orbit; hold (or Space) to rewind; cracks heal in glowing gold that cools.
 - Stage 2: the 13 painted swallows peel off their shards and become 3D flocking birds (js/birds.js) that circle forever, outside slowed time. They leave faint ghosts on the glaze.
 
+- Stage 3: second break melts the gold into a molten river that winds through the frozen shards (js/river.js); heal seals every seam, old and new, in black that looks into a procedural universe (js/cosmos.js, injected into the glaze shader in main.js).
+
 ## Next (the story the user approved)
-3. Second break: the gold seams melt into a glowing gold river winding through the frozen shards. On heal the seams are black, with stars and nebulae showing through them.
+3. (done) Second break: the gold seams melt into a glowing gold river winding through the frozen shards. On heal the seams are black, with stars and nebulae showing through them.
 4. Third break: the pieces are thrown away, each shard becomes a star, the gold river becomes the Milky Way, and the universe fills the scene. Swallows keep circling. Show this moment early: the user wants to see it to judge it.
 5. Ending: everything reverses back to the very first scene, as if time is running backwards (stars to shards, Milky Way to gold, cracks sealing, swallows returning to the glaze), until it is an ordinary porcelain vase again.
 - Open question for the user: the swallows circle close and cross in front of the vase; they may want them farther back.
