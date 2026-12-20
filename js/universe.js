@@ -97,6 +97,7 @@ const goldFrag = /* glsl */`
 export class Universe {
   constructor(scene) {
     this.fade = 0;
+    this.dpr = 1;
     this.scene = scene;
     this.gold = null;
     // the sky: a great sphere, drawn first and behind everything
@@ -149,6 +150,27 @@ export class Universe {
     scene.add(this.way);
 
     this.starTex = starTexture();
+
+    // the gold stars' material is made now and kept, so nothing compiles as the sky opens
+    this.goldU = { uFade: { value: 0 }, uSettle: { value: 0 }, uDpr: { value: 1 }, uTime: this.wayU.uTime };
+    // plain alpha blending, so the gold shows over the room as well as over the dark
+    this.goldMat = new THREE.ShaderMaterial({ vertexShader: goldVert, fragmentShader: goldFrag, uniforms: this.goldU, transparent: true, depthWrite: false });
+  }
+
+  // draw everything once, out of sight, so every shader is compiled before it is needed
+  warm(renderer, scene, camera) {
+    const dummy = new THREE.BufferGeometry();
+    dummy.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    dummy.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(3), 3));
+    dummy.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(1), 1));
+    dummy.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(2), 2));
+    const g = new THREE.Points(dummy, this.goldMat), star = this.makeStar();
+    scene.add(g, star);
+    const was = [this.sky.visible, this.way.visible];
+    this.sky.visible = this.way.visible = true; star.visible = true;
+    renderer.compile(scene, camera);
+    this.sky.visible = was[0]; this.way.visible = was[1];
+    scene.remove(g, star); dummy.dispose(); star.material.dispose();
   }
 
   // a star for one shard, hidden until the shard turns
@@ -168,40 +190,49 @@ export class Universe {
   setGoldStars(specks, camera, density) {
     this.clearGold();
     const r = Math.random, W = innerWidth, H = innerHeight;
-    const stars = [];   // x, y, z, size in px, brightness on the glass, brightness as a star
-    const v = new THREE.Vector3(), p = new THREE.Vector3();
+    const inv = camera.quaternion.clone().invert();
+    const tv = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), th = tv * camera.aspect;
     const n = Math.round(density * 4 * Math.PI);
+    // room for every star; the ones that fall behind the glass are skipped
+    const cap = n + specks.length;
+    const pos = new Float32Array(cap * 3), col = new Float32Array(cap * 3), size = new Float32Array(cap), aA = new Float32Array(cap * 2);
+    const R = 80;
+    const qx = inv.x, qy = inv.y, qz = inv.z, qw = inv.w;
+    let N = 0;
+    const add = (x, y, z, sz, a0, a1) => {
+      pos[N * 3] = x * R; pos[N * 3 + 1] = y * R; pos[N * 3 + 2] = z * R;
+      const k = r();
+      col[N * 3] = 1; col[N * 3 + 1] = 0.68 + k * 0.28; col[N * 3 + 2] = 0.32 + k * 0.42;
+      size[N] = sz; aA[N * 2] = a0; aA[N * 2 + 1] = a1; N++;
+    };
     for (let i = 0; i < n; i++) {
-      v.set(gauss(r), gauss(r), gauss(r)).normalize();
-      p.copy(v).add(camera.position).project(camera);
+      // a uniform direction on the sphere
+      const z = 2 * r() - 1, ph = 6.2831853 * r(), rr = Math.sqrt(1 - z * z);
+      const x = rr * Math.cos(ph), y = rr * Math.sin(ph);
+      // into the camera's frame (rotate by the inverse quaternion)
+      const ix = qw * x + qy * z - qz * y, iy = qw * y + qz * x - qx * z, iz = qw * z + qx * y - qy * x, iw = -qx * x - qy * y - qz * z;
+      const cx = ix * qw + iw * -qx + iy * -qz - iz * -qy;
+      const cy = iy * qw + iw * -qy + iz * -qx - ix * -qz;
+      const cz = iz * qw + iw * -qz + ix * -qy - iy * -qx;
       // the part of the sky that was behind the glass is already taken by the specks
-      if (p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) continue;
-      const b = 0.25 + Math.pow(r(), 2) * 0.75;
-      stars.push([v.x, v.y, v.z, 0.6 + Math.pow(r(), 6) * 1.6, b, b]);
+      if (cz < 0 && Math.abs(cx / cz) <= th && Math.abs(cy / cz) <= tv) continue;
+      const b = 0.25 + r() * r() * 0.75;
+      add(x, y, z, 0.6 + Math.pow(r(), 6) * 1.6, b, b);
     }
+    const v = new THREE.Vector3();
     for (const s of specks) {
       v.set((s.x / W) * 2 - 1, -((s.y / H) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
-      stars.push([v.x, v.y, v.z, s.rad * 2, s.alpha, 0.25 + Math.pow(r(), 2) * 0.75]);
+      add(v.x, v.y, v.z, s.rad * 2, s.alpha, 0.25 + r() * r() * 0.75);
     }
-    const N = stars.length, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), size = new Float32Array(N), aA = new Float32Array(N * 2);
-    stars.forEach(([x, y, z, sz, a0, a1], i) => {
-      const R = 80;
-      pos.set([x * R, y * R, z * R], i * 3);
-      const k = r();
-      col.set([1, 0.68 + k * 0.28, 0.32 + k * 0.42], i * 3);
-      size[i] = sz;
-      aA.set([a0, a1], i * 2);
-    });
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
     g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
     g.setAttribute('aA', new THREE.BufferAttribute(aA, 2));
-    this.goldU = { uFade: { value: 0 }, uSettle: { value: 0 }, uDpr: { value: Math.min(devicePixelRatio, 2) }, uTime: this.wayU.uTime };
-    // plain alpha blending, so the gold shows over the room as well as over the dark
-    this.gold = new THREE.Points(g, new THREE.ShaderMaterial({
-      vertexShader: goldVert, fragmentShader: goldFrag, uniforms: this.goldU, transparent: true, depthWrite: false
-    }));
+    g.setDrawRange(0, N);
+    this.goldU.uFade.value = 0; this.goldU.uSettle.value = 0;
+    this.gold = new THREE.Points(g, this.goldMat);
+    this.gold.visible = false;   // hidden until the mist lifts
     this.gold.renderOrder = -8;
     this.gold.frustumCulled = false;
     this.gold.position.copy(camera.position);
@@ -211,7 +242,7 @@ export class Universe {
   goldFade(k) { if (this.gold) { this.goldU.uFade.value = k; this.gold.visible = k > 0.001; } }
   clearGold() {
     if (!this.gold) return;
-    this.scene.remove(this.gold); this.gold.geometry.dispose(); this.gold.material.dispose(); this.gold = null;
+    this.scene.remove(this.gold); this.gold.geometry.dispose(); this.gold = null;
   }
 
   // k: how far into space we are, 0 the room, 1 the universe
@@ -221,7 +252,8 @@ export class Universe {
     // the band rises only once the sky is fully dark behind it
     this.wayU.uFade.value = THREE.MathUtils.smoothstep(k, 0.92, 1);
     this.wayU.uTime.value = time;
-    this.wayU.uPx.value = Math.min(devicePixelRatio, 2) * Math.max(1, innerHeight / 700);
+    this.wayU.uPx.value = this.dpr * Math.max(1, innerHeight / 700);
+    this.goldU.uDpr.value = this.dpr;
     this.sky.visible = k > 0.001; this.way.visible = k > 0.92;
     document.documentElement.classList.toggle('space', k > 0.5);
   }

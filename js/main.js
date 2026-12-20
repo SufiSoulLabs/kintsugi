@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeProfile } from './profile.js';
 import { paintVase, TEX_W, TEX_H } from './paint.js';
-import { loadFracture, breakVase } from './fracture.js';
+import { loadFracture, breakVase, breakVaseLater } from './fracture.js';
 import { Flock, basisQuat, setGlow } from './birds.js';
 import { Universe } from './universe.js';
 import { Splatter, STAR_DENSITY } from './splatter.js';
@@ -16,7 +16,10 @@ function say(text) { hint.classList.remove('show'); void hint.offsetWidth; hint.
 // ---------- renderer, scene, camera ----------
 const canvas = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// phones draw at a little under their full resolution; slow devices drop further (see frame)
+const phone = matchMedia('(pointer: coarse)').matches;
+let dpr = Math.min(devicePixelRatio, phone ? 1.5 : 2);
+renderer.setPixelRatio(dpr);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.88;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -63,6 +66,7 @@ const painting = paintVase(profile);
 const flock = new Flock(scene, painting.birds.length);
 const splatter = new Splatter(scene, camera);
 const universe = new Universe(scene);
+universe.dpr = dpr;
 const sealed = [];   // every crack line that has ever been mended
 
 // what the glaze looks like now: the painting, plus every repair laid over it
@@ -87,6 +91,12 @@ function tex(cv, srgb) {
 }
 const colourTex = tex(colourCv, true), ormTex = tex(ormCv, false), heatTex = tex(heatCv, true), cosmicTex = tex(cosmicCv, false);
 const layer = { seams: 1, cracks: 1 };   // how strongly each repair shows, for the ending
+// The vase's textures are large. Sending several to the graphics chip in one
+// frame is what makes a phone hitch, so they go up one a frame.
+const uploads = new Set();
+function dirty(tex) { uploads.add(tex); }
+function upload() { for (const t of uploads) { t.needsUpdate = true; uploads.delete(t); return; } }
+
 function composite() {
   cg.drawImage(painting.canvas, 0, 0);
   // birds still on the glaze, or the faint ghost of one that has flown
@@ -94,7 +104,7 @@ function composite() {
   cg.globalAlpha = layer.seams; cg.drawImage(seamCv, 0, 0);
   cg.globalAlpha = layer.cracks; cg.drawImage(crackCv, 0, 0);
   cg.globalAlpha = 1;
-  colourTex.needsUpdate = true;
+  dirty(colourTex);
 }
 composite();
 
@@ -145,7 +155,7 @@ function setShards(list) {
     group.add(mesh);
     const star = universe.makeStar();
     scene.add(star);
-    return { mesh, star, p0: sh.centre.clone(), radius: sh.radius, vel: new THREE.Vector3(), axis: new THREE.Vector3(0, 1, 0), spin: 0, edges: sh.edges, outer: sh.outer };
+    return { mesh, star, p0: sh.centre.clone(), radius: sh.radius, vel: new THREE.Vector3(), axis: new THREE.Vector3(0, 1, 0), spin: 0, edges: sh.edges, outer: sh.outer, uvBox: sh.uvBox };
   });
 }
 
@@ -213,7 +223,6 @@ function poseCosmic(t) {
   goldArrived = Math.max(goldArrived, THREE.MathUtils.smoothstep(t, 0.02, 0.45));
   const arrive = goldArrived;
   const lift = THREE.MathUtils.smoothstep(u, 0.5, 0.95);
-  if (lift > 0 && !universe.gold) universe.setGoldStars(splatter.specks, camera, STAR_DENSITY);
   universe.goldSettle(THREE.MathUtils.smoothstep(t, 2.4, 4.5));
   universe.goldFade(lift);
   splatter.showAt(arrive * (1 - lift));
@@ -243,7 +252,7 @@ function gild(edgesList) {
   hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
   drawSeams(edgesList, hg, '#ff8a2a', 9);
   drawSeams(edgesList, hg, '#fff0c0', 2.2);
-  composite(); ormTex.needsUpdate = true; heatTex.needsUpdate = true;
+  composite(); dirty(ormTex); dirty(heatTex);
   heat = 1;
 }
 
@@ -260,7 +269,7 @@ function intact() {
 // Every tap cracks it further; the fourth gives way. The cracks are the real
 // fracture lines, worked out on the first tap and revealed outward from each blow.
 const TAPS_TO_BREAK = 4;
-let pending = null, taps = [], shake = 0, shakeDir = new THREE.Vector3();
+let pending = null, working = false, strikeAt = null, taps = [], shake = 0, shakeDir = new THREE.Vector3();
 
 function wrapDist(u0, v0, u1, v1) {
   let du = Math.abs(u0 - u1) % 1; du = Math.min(du, 1 - du);
@@ -283,12 +292,19 @@ function drawCracks() {
 
 function tapVase(point, uv) {
   const u = uv.x - Math.floor(uv.x), v = uv.y;
-  if (!pending) pending = breakVase(profile, { u, v }, 1000 + breaks * 7919 + Math.floor(Math.random() * 1e6));
+  // the fracture is worked out in the background; the tap answers at once with a shake
+  if (!pending && !working) {
+    working = true;
+    breakVaseLater({ u, v }, 1000 + breaks * 7919 + Math.floor(Math.random() * 1e6)).then((s) => {
+      working = false; pending = s;
+      if (strikeAt) { const p = strikeAt; strikeAt = null; strike(p); } else drawCracks();
+    });
+  }
   taps.push({ u, v });
   controls.autoRotate = false;   // hold still so the cracks stay where they were struck
   shake = 1; shakeDir.set(-point.x, 0, -point.z).normalize();
-  if (taps.length >= TAPS_TO_BREAK) { strike(point); return; }
-  drawCracks();
+  if (taps.length >= TAPS_TO_BREAK) { if (pending) strike(point); else strikeAt = point; return; }
+  if (pending) drawCracks();
   say(['', 'Again', 'Again', 'Once more'][taps.length]);
 }
 
@@ -302,6 +318,15 @@ function planPeels() {
     if (flock.birds[i].state !== 'painted') return;
     let best = null, bd = 1e9;
     for (const s of shards) {
+      // skip pieces that cannot hold a nearer point than the best so far
+      const [u0, u1, v0, v1] = s.uvBox;
+      const dv = Math.max(0, v0 - pb.v, pb.v - v1);
+      let du = 0;
+      if (u1 - u0 < 0.5 && (pb.u < u0 || pb.u > u1)) {
+        const a = Math.abs(pb.u - u0), b = Math.abs(pb.u - u1);
+        du = Math.min(a, 1 - a, b, 1 - b);
+      }
+      if (du * du * 6 + dv * dv > bd) continue;
       const uv = s.mesh.geometry.attributes.uv.array;
       for (let k = 0; k < s.outer; k++) {
         let du = Math.abs(uv[2 * k] - pb.u) % 1; du = Math.min(du, 1 - du);
@@ -340,7 +365,8 @@ function strike(point) {
   if (breaks === 2) splatter.burst(shards);
   cosmic = breaks >= 3;
   // the mist from the second break is still on the glass; if somehow it is not, it lands now
-  if (cosmic) { universe.clearGold(); if (!splatter.specks.length) splatter.makeSpecks(); goldArrived = splatter.k > 0.99 ? 1 : 0; }
+  // the gold sky is built now, in the instant of the blow, rather than as it opens
+  if (cosmic) { universe.clearGold(); if (!splatter.specks.length) splatter.makeSpecks(); goldArrived = splatter.k > 0.99 ? 1 : 0; universe.setGoldStars(splatter.specks, camera, STAR_DENSITY); }
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
@@ -357,7 +383,7 @@ function sealWithNight(edgesList) {
   hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
   drawSeams(edgesList, hg, '#6d4cff', 20);
   drawSeams(edgesList, hg, '#d8ccff', 3);
-  composite(); ormTex.needsUpdate = true; heatTex.needsUpdate = true; cosmicTex.needsUpdate = true;
+  composite(); dirty(ormTex); dirty(heatTex); dirty(cosmicTex);
   heat = 1;
 }
 
@@ -367,13 +393,13 @@ function meltGold() {
   hg.fillStyle = '#000'; hg.fillRect(0, 0, TEX_W, TEX_H);
   drawSeams(sealed, hg, '#ff9a30', 10);
   drawSeams(sealed, hg, '#fff2c8', 3);
-  heatTex.needsUpdate = true;
+  dirty(heatTex);
   heat = 0.85;
 }
 function goldGone() {
   sg.clearRect(0, 0, TEX_W, TEX_H);
   og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H);
-  composite(); ormTex.needsUpdate = true;
+  composite(); dirty(ormTex);
 }
 
 function healed() {
@@ -388,7 +414,7 @@ function healed() {
 }
 
 // ---------- the ending: everything runs backwards to the very first vase ----------
-let awe = 0, returning = false, endT = 0;
+let awe = 0, returning = false, endT = 0, endTick = 0;
 function beginEnding() {
   state = 'ending'; endT = 0; holding = false;
   t = 0; pose(0); cosmic = false; universe.set(0, 0); setGlow(0);
@@ -400,7 +426,7 @@ function beginEnding() {
   drawSeams(all, kg, 'rgba(48, 54, 70, .95)', 2.6); drawSeams(all, kg, 'rgba(255, 255, 255, .5)', 0.6);
   xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H);
   drawSeams(all, xg, 'rgb(128,128,128)', 17); drawSeams(all, xg, '#fff', 12);
-  cosmicTex.needsUpdate = true;
+  dirty(cosmicTex);
   cosmicAmt.value = 1; layer.seams = 0; layer.cracks = 0;
   composite();
   // the gold mist comes back to the glass, ready to return to the seams
@@ -416,14 +442,16 @@ function ending(dt) {
   splatter.showAt(1 - e1);
   layer.seams = e1 * (1 - e2);              // then the gold gives way to the bare crack
   layer.cracks = e2 * (1 - e3);             // and the crack seals
-  composite();
+  // the vase's texture is large: refresh it a dozen times a second, not every frame
+  endTick += dt;
+  if (endTick > 0.08) { endTick = 0; composite(); }
   if (endT > 5.6 && flock.landed()) reset();
 }
 function reset() {
   sealed.length = 0; breaks = 0; awe = 0; returning = false; meltAt = -1;
   for (const c of [sg, kg]) c.clearRect(0, 0, TEX_W, TEX_H);
-  xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H); cosmicTex.needsUpdate = true;
-  og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H); ormTex.needsUpdate = true;
+  xg.fillStyle = '#000'; xg.fillRect(0, 0, TEX_W, TEX_H); dirty(cosmicTex);
+  og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H); dirty(ormTex);
   layer.seams = 1; layer.cracks = 1; cosmicAmt.value = 1;
   splatter.end();
   universe.clearGold();
@@ -488,8 +516,22 @@ function resize() {
 }
 
 const clock = new THREE.Clock();
+// if the device cannot keep up, draw at fewer pixels rather than stutter
+let slowFor = 0, fpsAvg = 60;
+function adapt(raw) {
+  fpsAvg += (1 / Math.max(raw, 1e-3) - fpsAvg) * 0.05;
+  slowFor = fpsAvg < 40 ? slowFor + raw : 0;
+  if (slowFor > 2 && dpr > 1) {
+    dpr = Math.max(1, dpr - 0.5);
+    renderer.setPixelRatio(dpr); universe.dpr = dpr;
+    canvas.width = 0;   // forces resize() to apply the new size
+    slowFor = 0; fpsAvg = 50;
+  }
+}
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.1);
+  const raw = clock.getDelta();
+  adapt(raw);
+  const dt = Math.min(raw, 0.1);
   resize();
 
   if (state === 'breaking') {
@@ -530,12 +572,19 @@ function frame() {
   flock.update(dt, performance.now() / 1000, camera.position);
   splatter.update(dt, holding && state === 'breaking');
   controls.update();
+  upload();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
+// with ?debug in the address, the story can be checked from the console
+if (new URLSearchParams(location.search).has('debug')) {
+  window.__kintsugi = { get breaks() { return breaks; }, set breaks(n) { breaks = n; }, get state() { return state; }, get dpr() { return dpr; }, splatter, universe, camera };
+}
+
 loadFracture('wasm/fracture.wasm').then(() => {
   intact();
+  universe.warm(renderer, scene, camera);
   state = 'whole';
   document.documentElement.classList.add('ready');
   say('Tap the vase');

@@ -4,7 +4,8 @@
 // back pulls every speck home again.
 import * as THREE from 'three';
 
-export const STAR_DENSITY = 9000;   // gold stars per steradian of sky
+// gold stars per steradian of sky; phones get fewer, so the sky opens without a stall
+export const STAR_DENSITY = matchMedia('(pointer: coarse)').matches ? 4500 : 9000;
 
 function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r()); }
 
@@ -33,15 +34,20 @@ export class Splatter {
     this.drawn = -1;
     this.active = false;
     this.age = 0;
-    addEventListener('resize', () => { this.layout(); this.drawn = -1; });
+    addEventListener('resize', () => { this.layout(); this.drawn = -1; this.draw(); });
     this.layout();
   }
 
   layout() {
     const dpr = Math.min(devicePixelRatio, 2);
     this.cv.width = Math.round(innerWidth * dpr); this.cv.height = Math.round(innerHeight * dpr);
+    // the mist stays where it landed: on a resize it is stretched to fit, never re-thrown
+    if (this.specks.length && this.lastW) {
+      const sx = innerWidth / this.lastW, sy = innerHeight / this.lastH;
+      for (const p of this.specks) { p.x *= sx; p.y *= sy; }
+    }
+    this.lastW = innerWidth; this.lastH = innerHeight;
     this.dpr = dpr;
-    if (this.specks.length) this.makeSpecks();
   }
 
   // a fine mist of gold: thousands of tiny, soft specks, gathered toward the
@@ -54,16 +60,16 @@ export class Splatter {
     const r = Math.random, W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
     const R = Math.hypot(cx, cy);
     const cam = this.camera;
-    const fv = THREE.MathUtils.degToRad(cam.fov), fh = 2 * Math.atan(Math.tan(fv / 2) * (W / H));
+    const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2), th = tv * (W / H);
+    const fv = 2 * Math.atan(tv), fh = 2 * Math.atan(th);
     const solid = 4 * Math.asin(Math.sin(fh / 2) * Math.sin(fv / 2));
     const n = Math.round(STAR_DENSITY * solid);
     const s = [];
-    for (let i = 0; i < n; i++) {
-      // even across the view's solid angle, not across its pixels
-      const v = new THREE.Vector3(gauss(r), gauss(r), gauss(r)).normalize();
-      const local = v.clone().applyQuaternion(cam.quaternion).add(cam.position).project(cam);
-      if (local.z > 1 || Math.abs(local.x) > 1 || Math.abs(local.y) > 1) { i--; continue; }
-      const x = (local.x + 1) / 2 * W, y = (1 - local.y) / 2 * H;
+    while (s.length < n) {
+      // even per solid angle: on the flat image plane, thinner toward the corners
+      const tx = (2 * r() - 1) * th, ty = (2 * r() - 1) * tv;
+      if (r() > Math.pow(1 + tx * tx + ty * ty, -1.5)) continue;
+      const x = (tx / th + 1) / 2 * W, y = (1 - ty / tv) / 2 * H;
       const d = Math.hypot(x - cx, y - cy) / R;
       const edge = Math.max(Math.abs(x - cx) / cx, Math.abs(y - cy) / cy);
       const w = Math.min(1, Math.pow(Math.max(0, (edge - 0.35) / 0.65), 1.5) + Math.pow(d, 4) * 0.3);
