@@ -67,11 +67,24 @@ const wayFrag = /* glsl */`
   }
 `;
 
+const goldFrag = /* glsl */`
+  varying vec3 vCol;
+  varying float vA;
+  void main() {
+    float d = length(gl_PointCoord - .5);
+    if (d > .5) discard;
+    float a = smoothstep(.5, 0., d);
+    gl_FragColor = vec4(min(vCol * 1.6, vec3(1.)), a * vA);
+  }
+`;
+
 export class Universe {
   constructor(scene) {
     this.fade = 0;
+    this.scene = scene;
+    this.gold = null;
     // the sky: a great sphere, drawn first and behind everything
-    this.skyU = { uFade: { value: 0 }, uCosmosScale: { value: 1 }, uNebula: { value: 1.1 } };
+    this.skyU = { uFade: { value: 0 }, uCosmosScale: { value: 1 }, uNebula: { value: 1.1 }, uStars: { value: 0 } };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(120, 64, 32), new THREE.ShaderMaterial({
       vertexShader: skyVert, fragmentShader: skyFrag, uniforms: this.skyU,
       side: THREE.BackSide, transparent: true, depthWrite: false
@@ -98,9 +111,9 @@ export class Universe {
       pos.set([p.x, p.y, p.z], i * 3);
       const k = r();
       // blue-white stars, with gold dust thickening toward the core
-      const gold = r() < 0.35 + 0.4 * core;
-      const c = gold ? [1, 0.72 + k * 0.2, 0.38 + k * 0.2] : [0.72 + k * 0.28, 0.8 + k * 0.2, 1];
-      const b = (gold ? 0.5 : 0.75) * (0.35 + 0.65 * core) * (0.4 + r() * 0.6);
+      // gold, all of it: deep amber dust to pale gold stars
+      const c = [1, 0.62 + k * 0.32, 0.26 + k * 0.42];
+      const b = 0.6 * (0.35 + 0.65 * core) * (0.4 + r() * 0.6);
       col.set([c[0] * b, c[1] * b, c[2] * b], i * 3);
       size[i] = r() < 0.02 ? 3 : 1 + r() * 1.4;
     }
@@ -125,11 +138,54 @@ export class Universe {
   // a star for one shard, hidden until the shard turns
   makeStar() {
     const r = Math.random();
-    const tint = r < 0.25 ? 0xffd7a0 : r < 0.5 ? 0xbfd2ff : 0xffffff;
+    const tint = r < 0.35 ? 0xffc46a : r < 0.7 ? 0xffdc9a : 0xfff0cc;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.starTex, color: tint, transparent: true, depthWrite: false, opacity: 0, ...ADD, blendSrc: THREE.SrcAlphaFactor }));
     s.visible = false;
     s.userData.size = 0.9 + Math.random() * 1.8;
     return s;
+  }
+
+  // the gold mist on the glass lifts off into the sky: each speck becomes a star,
+  // in the direction it was seen, plus more gold scattered across the rest of the sky
+  setGoldStars(specks, camera) {
+    this.clearGold();
+    const r = Math.random, W = innerWidth, H = innerHeight;
+    const dirs = [];
+    const v = new THREE.Vector3();
+    for (const s of specks) {
+      v.set((s.x / W) * 2 - 1, -((s.y / H) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
+      dirs.push([v.x, v.y, v.z, s.rad, s.alpha]);
+    }
+    for (let i = 0; i < 9000; i++) {
+      v.set(gauss(r), gauss(r), gauss(r)).normalize();
+      dirs.push([v.x, v.y, v.z, 0.5 + Math.pow(r(), 4) * 1.4, 0.35 + r() * 0.65]);
+    }
+    const n = dirs.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n);
+    dirs.forEach(([x, y, z, rad, a], i) => {
+      const R = 60 + r() * 50;
+      pos.set([x * R, y * R, z * R], i * 3);
+      const k = r();
+      col.set([1, 0.66 + k * 0.3, 0.3 + k * 0.45].map(c => c * (0.55 + 0.45 * a)), i * 3);
+      size[i] = 1 + rad * 1.3;
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    this.goldU = { uFade: { value: 0 }, uPx: this.wayU.uPx, uTime: this.wayU.uTime };
+    // plain alpha blending, so the gold shows over the room as well as over the dark
+    this.gold = new THREE.Points(g, new THREE.ShaderMaterial({
+      vertexShader: wayVert, fragmentShader: goldFrag, uniforms: this.goldU, transparent: true, depthWrite: false
+    }));
+    this.gold.renderOrder = -8;
+    this.gold.frustumCulled = false;
+    this.gold.position.copy(camera.position);
+    this.scene.add(this.gold);
+  }
+  goldFade(k) { if (this.gold) { this.goldU.uFade.value = k; this.gold.visible = k > 0.001; } }
+  clearGold() {
+    if (!this.gold) return;
+    this.scene.remove(this.gold); this.gold.geometry.dispose(); this.gold.material.dispose(); this.gold = null;
   }
 
   // k: how far into space we are, 0 the room, 1 the universe
@@ -148,5 +204,6 @@ export class Universe {
     // the sky is infinitely far: it moves with the viewer, never closer
     this.sky.position.copy(camera.position);
     this.way.position.copy(camera.position);
+    if (this.gold) this.gold.position.copy(camera.position);
   }
 }

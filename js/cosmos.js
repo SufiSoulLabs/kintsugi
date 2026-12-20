@@ -21,6 +21,7 @@ float k_stars(vec3 d, float scale, float density) {
 // uCosmosScale > 1 crowds more sky into a small window, so a narrow seam still shows stars
 uniform float uCosmosScale;
 uniform float uNebula;
+uniform float uStars;   // 0 leaves the sky to the gold stars
 vec3 cosmos(vec3 d) {
   float n = k_fbm(d * 2.4 * uCosmosScale + vec3(3.1, 1.7, 5.2));
   float m = k_fbm(d * 4.8 * uCosmosScale + vec3(7.3, 2.2, 0.4));
@@ -29,7 +30,8 @@ vec3 cosmos(vec3 d) {
            + vec3(.75, .28, .35) * pow(smoothstep(.5, .85, n * m * 1.7), 2.);
   float z = uCosmosScale;
   float s = k_stars(d, 110. * z, .3) * 1.4 + k_stars(d, 260. * z, .38) * .9 + k_stars(d, 560. * z, .45) * .6;
-  vec3 tint = mix(vec3(.75, .85, 1.), vec3(1., .85, .7), k_h13(floor(d * 150.)));
-  return vec3(.008, .006, .02) + neb * uNebula + tint * s * 1.8;
+  // every star in this universe is gold
+  vec3 tint = mix(vec3(1., .74, .36), vec3(1., .92, .7), k_h13(floor(d * 150.)));
+  return vec3(.008, .006, .02) + neb * uNebula + tint * s * 1.8 * uStars;
 }
 `;

@@ -110,6 +110,7 @@ glaze.onBeforeCompile = sh => {
   sh.uniforms.uCosmicAmt = cosmicAmt;
   sh.uniforms.uCosmosScale = { value: 7 };
   sh.uniforms.uNebula = { value: 1.7 };
+  sh.uniforms.uStars = { value: 1 };
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vWorldK;')
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldK = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -175,6 +176,7 @@ function launch(tapPoint) {
 
 const q = new THREE.Quaternion();
 let cosmic = false;   // the third break: shards become stars
+let goldArrived = 0;
 function pose(t) {
   if (cosmic) return poseCosmic(t);
   for (const s of shards) {
@@ -205,6 +207,15 @@ function poseCosmic(t) {
   const u = THREE.MathUtils.smoothstep(t, 0.15, 2.4);
   universe.set(u, now);
   setGlow(u);
+  // the gold mist from the second break lands on the glass again, then, as the
+  // universe opens, lifts off into the sky and becomes its stars
+  // once landed it stays, so turning time back brings it home to the glass, not away
+  goldArrived = Math.max(goldArrived, THREE.MathUtils.smoothstep(t, 0.02, 0.45));
+  const arrive = goldArrived;
+  const lift = THREE.MathUtils.smoothstep(u, 0.5, 0.95);
+  if (lift > 0 && !universe.gold) universe.setGoldStars(splatter.specks, camera);
+  universe.goldFade(lift);
+  splatter.showAt(arrive * (1 - lift));
 }
 
 // ---------- gold ----------
@@ -327,6 +338,7 @@ function strike(point) {
   meltAt = breaks === 2 ? 0 : -1;
   if (breaks === 2) splatter.burst(shards);
   cosmic = breaks >= 3;
+  if (cosmic) { universe.clearGold(); splatter.makeSpecks(); goldArrived = 0; }
   state = 'breaking';
   controls.autoRotate = false;
   say(matchMedia('(hover: none)').matches ? 'Press and hold to turn time back' : 'Press and hold to turn time back · drag to walk around it');
@@ -412,6 +424,7 @@ function reset() {
   og.fillStyle = 'rgb(0, 60, 0)'; og.fillRect(0, 0, TEX_W, TEX_H); ormTex.needsUpdate = true;
   layer.seams = 1; layer.cracks = 1; cosmicAmt.value = 1;
   splatter.end();
+  universe.clearGold();
   intact();
   composite();
   state = 'whole';
