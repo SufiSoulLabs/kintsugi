@@ -1,13 +1,18 @@
 :root {
   --ink: #1c2a4d;
   --ease: cubic-bezier(.16, 1, .3, 1);
+  /* the only voice in the piece: a quiet literary italic, like a line in a story */
+  --voice: Newsreader, Georgia, 'Times New Roman', serif;
 }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
 body {
   overflow: hidden;
   color: var(--ink);
-  font-family: Mukta, system-ui, sans-serif;
+  font-family: var(--voice);
+  font-style: italic;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
   /* morning mist: the vase stands in cool, soft light */
   background:
     radial-gradient(70vmax 55vmax at 50% 42%, #eef1f5 0%, #d6dce4 45%, #aab5c3 100%);
@@ -25,24 +30,29 @@ body {
 #stage:active { cursor: grabbing; }
 
 .hint {
-  position: fixed; left: 50%; bottom: max(30px, env(safe-area-inset-bottom));
+  position: fixed; left: 50%; bottom: max(32px, calc(env(safe-area-inset-bottom) + 16px));
   transform: translate(-50%, 8px);
-  font-size: 1rem; letter-spacing: .02em;
-  color: rgba(28, 42, 77, .72);
+  width: max-content; max-width: min(30rem, calc(100vw - 48px));
+  font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem);
+  line-height: 1.35; letter-spacing: .005em;
+  text-align: center; text-wrap: balance;
+  /* deep cobalt ink, strong enough over the palest mist at the foot of the screen */
+  color: rgba(22, 34, 66, .88);
   opacity: 0;
   pointer-events: none;
-  white-space: nowrap;
 }
+.hint span { white-space: nowrap; }
 .hint.show { animation: hint 1.2s var(--ease) .2s forwards; }
 @keyframes hint { to { opacity: 1; transform: translate(-50%, 0); } }
 
 .failed-note { display: none; }
 .failed .failed-note {
-  display: block; position: fixed; inset: 0; display: grid; place-content: center;
-  padding: 2rem; text-align: center; font-size: 1.1rem;
+  position: fixed; inset: 0; display: grid; place-content: center;
+  padding: 2rem; text-align: center;
+  font-size: clamp(1.125rem, 1rem + .5vw, 1.375rem); line-height: 1.45;
+  max-width: 34ch; margin-inline: auto; text-wrap: balance;
 }
 
-@media (max-width: 520px) { .hint { font-size: .92rem; } }
 @media (prefers-reduced-motion: reduce) {
   #stage { transition: none; }
   .hint.show { animation: none; opacity: 1; transform: translate(-50%, 0); }
@@ -58,4 +68,5 @@ body {
 /* the third break: the room is gone */
 body { transition: background-color 2s; }
 .space body { background: #02020a; }
-.space .hint { color: rgba(220, 228, 255, .7); }
+/* light on dark reads thinner: a touch more air and a little more presence */
+.space .hint { color: rgba(226, 232, 255, .82); letter-spacing: .015em; }

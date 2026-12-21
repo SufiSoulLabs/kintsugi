@@ -11,7 +11,16 @@ import { COSMOS_GLSL } from './cosmos.js';
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const hint = document.getElementById('hint');
-function say(text) { hint.classList.remove('show'); void hint.offsetWidth; hint.textContent = text; hint.classList.add('show'); }
+// A hint may hold phrases joined by " · ". Each phrase stays whole, so a narrow
+// screen breaks the line at the dot, never inside a phrase.
+function say(text) {
+  hint.classList.remove('show'); void hint.offsetWidth;
+  hint.replaceChildren(...text.split(' · ').flatMap((phrase, i) => {
+    const span = document.createElement('span'); span.textContent = phrase;
+    return i ? ['\u00a0· ', span] : [span];
+  }));
+  hint.classList.add('show');
+}
 
 // ---------- renderer, scene, camera ----------
 const canvas = document.getElementById('stage');
